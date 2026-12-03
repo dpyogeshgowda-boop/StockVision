@@ -139,9 +139,14 @@ def generate_market_analysis(symbol: str = "NIFTY50") -> dict:
         bollinger_status = "Unavailable"
         bollinger_description = "Insufficient volatility range data for Bollinger Band analysis."
 
+    rsi_phrase = (
+        rsi_status.lower()
+        if "momentum" in rsi_status.lower()
+        else f"{rsi_status.lower()} momentum"
+    )
     overall_interpretation = (
         f"Overall technical posture for {STOCKS[symbol]['name']} ({symbol}) is {market_trend.lower()} "
-        f"with {rsi_status.lower()} momentum ({f'{rsi_14:.1f}' if rsi_14 is not None else 'N/A'} RSI) "
+        f"with {rsi_phrase} ({f'{rsi_14:.1f}' if rsi_14 is not None else 'N/A'} RSI) "
         f"and price positioned {bollinger_status.lower()}."
     )
 

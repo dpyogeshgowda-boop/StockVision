@@ -194,33 +194,26 @@ def train_lstm_model(symbol="TCS", sequence_length=60):
     # 7. BUILD MULTIVARIATE LSTM
     # --------------------------------
 
-    model = Sequential([
+    is_render = bool(os.getenv("RENDER"))
 
-        Input(
-            shape=(sequence_length, X.shape[2])
-        ),
-
-        LSTM(
-            64,
-            return_sequences=True,
-            kernel_regularizer=l2(0.001)
-        ),
-
-        Dropout(0.2),
-
-        LSTM(
-            32,
-            return_sequences=False,
-            kernel_regularizer=l2(0.001)
-        ),
-
-        Dropout(0.2),
-
-        Dense(16, activation="relu"),
-
-        Dense(1)
-
-    ])
+    if is_render:
+        model = Sequential([
+            Input(shape=(sequence_length, X.shape[2])),
+            LSTM(32, return_sequences=False, kernel_regularizer=l2(0.001)),
+            Dropout(0.15),
+            Dense(16, activation="relu"),
+            Dense(1),
+        ])
+    else:
+        model = Sequential([
+            Input(shape=(sequence_length, X.shape[2])),
+            LSTM(64, return_sequences=True, kernel_regularizer=l2(0.001)),
+            Dropout(0.2),
+            LSTM(32, return_sequences=False, kernel_regularizer=l2(0.001)),
+            Dropout(0.2),
+            Dense(16, activation="relu"),
+            Dense(1),
+        ])
 
     model.compile(
         optimizer="adam",
@@ -231,18 +224,17 @@ def train_lstm_model(symbol="TCS", sequence_length=60):
     # 8. TRAIN MODEL
     # --------------------------------
 
-    is_render = bool(os.getenv("RENDER"))
     early_stopping = EarlyStopping(
         monitor="val_loss",
-        patience=4 if is_render else 7,
+        patience=3 if is_render else 7,
         restore_best_weights=True
     )
 
     history = model.fit(
         X_train,
         y_train,
-        epochs=20 if is_render else 50,
-        batch_size=32,
+        epochs=10 if is_render else 50,
+        batch_size=64 if is_render else 32,
         validation_split=0.1,
         callbacks=[early_stopping],
         shuffle=False,

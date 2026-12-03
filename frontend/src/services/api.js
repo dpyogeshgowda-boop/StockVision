@@ -61,7 +61,7 @@ export const fetchMarketBundle = async (symbol) => {
 export const fetchLstmPrediction = async (symbol) => {
   const { data } = await apiClient.get("/lstm-prediction", {
     params: { symbol },
-    timeout: 180000,
+    timeout: 240000,
   });
   return data;
 };
