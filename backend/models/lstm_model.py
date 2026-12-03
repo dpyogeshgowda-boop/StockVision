@@ -1,3 +1,5 @@
+import gc
+import os
 import numpy as np
 import pandas as pd
 
@@ -6,10 +8,18 @@ from pathlib import Path
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 
+import tensorflow as tf
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import LSTM, Dense, Dropout, Input
 from tensorflow.keras.callbacks import EarlyStopping
 from tensorflow.keras.regularizers import l2
+
+if os.getenv("RENDER"):
+    try:
+        tf.config.threading.set_intra_op_parallelism_threads(1)
+        tf.config.threading.set_inter_op_parallelism_threads(1)
+    except RuntimeError:
+        pass
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -221,21 +231,22 @@ def train_lstm_model(symbol="TCS", sequence_length=60):
     # 8. TRAIN MODEL
     # --------------------------------
 
+    is_render = bool(os.getenv("RENDER"))
     early_stopping = EarlyStopping(
         monitor="val_loss",
-        patience=7,
+        patience=4 if is_render else 7,
         restore_best_weights=True
     )
 
     history = model.fit(
         X_train,
         y_train,
-        epochs=50,
+        epochs=20 if is_render else 50,
         batch_size=32,
         validation_split=0.1,
         callbacks=[early_stopping],
         shuffle=False,
-        verbose=1
+        verbose=0 if is_render else 1
     )
 
     # --------------------------------
@@ -355,6 +366,9 @@ def train_lstm_model(symbol="TCS", sequence_length=60):
         last_sequence,
         verbose=0
     )
+
+    tf.keras.backend.clear_session()
+    gc.collect()
 
     next_price = target_scaler.inverse_transform(
         next_scaled

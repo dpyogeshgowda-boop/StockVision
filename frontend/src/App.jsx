@@ -183,18 +183,12 @@ function App() {
 
   const loadMarketData = useCallback(
     async (symbol = selectedStock) => {
-      try {
-        setLoading(true);
-        setAnalysisLoading(true);
-        setAnalysisError("");
-        setError("");
-
+      const attemptFetch = async () => {
         const bundle = await fetchMarketBundle(symbol);
         setSummary(bundle.summary);
         setMarketData(bundle.marketData);
         setTechnicalData(bundle.technicalData);
         setMarketAnalysis(bundle.analysis);
-
         setLstmResult(null);
         setPredictionError("");
         setGarchResult(null);
@@ -202,10 +196,32 @@ function App() {
         setBacktestResult(null);
         setBacktestError("");
         setConnected(true);
+      };
+
+      try {
+        setLoading(true);
+        setAnalysisLoading(true);
+        setAnalysisError("");
+        setError("");
+
+        try {
+          await attemptFetch();
+        } catch (firstErr) {
+          // Retry once automatically if the cloud backend is waking up
+          if (!firstErr.response || firstErr.response.status >= 500) {
+            await new Promise((resolve) => setTimeout(resolve, 2500));
+            await attemptFetch();
+          } else {
+            throw firstErr;
+          }
+        }
       } catch (err) {
         console.error("Stock API Error:", err);
         const detail =
-          err.response?.data?.detail || "Unable to retrieve stock information.";
+          err.response?.data?.detail ||
+          (err.code === "ECONNABORTED"
+            ? "Backend request timed out while waking up. Click Retry."
+            : "Unable to retrieve stock information.");
         setError(detail);
         setSummary(null);
         setMarketData([]);

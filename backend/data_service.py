@@ -1,3 +1,4 @@
+import threading
 import pandas as pd
 from pathlib import Path
 
@@ -5,6 +6,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STOCK_DIR = BASE_DIR / "data" / "stocks"
 CSV_FILE = BASE_DIR / "ind_nifty50list.csv"
 NIFTY_FILE = BASE_DIR / "nifty50_technical_data.csv"
+
+_CACHE_LOCK = threading.Lock()
+_DATA_CACHE = {}
 
 
 def load_stock_list():
@@ -14,7 +18,7 @@ def load_stock_list():
     stock_dict = {
         "NIFTY50": {
             "name": "NIFTY 50",
-            "file": NIFTY_FILE
+            "file": NIFTY_FILE,
         }
     }
 
@@ -23,7 +27,7 @@ def load_stock_list():
 
         stock_dict[symbol] = {
             "name": row["Company Name"],
-            "file": STOCK_DIR / f"{symbol}.csv"
+            "file": STOCK_DIR / f"{symbol}.csv",
         }
 
     return stock_dict
@@ -43,6 +47,12 @@ def load_stock_data(symbol="NIFTY50"):
     if not file_path.exists():
         raise FileNotFoundError(f"Dataset not found for {symbol}")
 
+    file_mtime = file_path.stat().st_mtime_ns
+    with _CACHE_LOCK:
+        cached = _DATA_CACHE.get(symbol)
+        if cached and cached[0] == file_mtime:
+            return cached[1].copy()
+
     df = pd.read_csv(file_path)
 
     if isinstance(df.columns, pd.MultiIndex):
@@ -55,7 +65,7 @@ def load_stock_data(symbol="NIFTY50"):
 
     df = df[df["Date"].astype(str).str.strip() != "Date"]
 
-    df["Date"] = pd.to_datetime(df["Date"], errors="coerce", utc=True)
+    df["Date"] = pd.to_datetime(df["Date"], format="mixed", errors="coerce", utc=True)
     df["Date"] = df["Date"].dt.tz_localize(None)
 
     df = df.dropna(subset=["Date"])
@@ -68,7 +78,10 @@ def load_stock_data(symbol="NIFTY50"):
     df = df.drop_duplicates(subset=["Date"])
     df = df.sort_values("Date").reset_index(drop=True)
 
-    return df
+    with _CACHE_LOCK:
+        _DATA_CACHE[symbol] = (file_mtime, df)
+
+    return df.copy()
 
 
 def get_available_stocks():
@@ -78,7 +91,7 @@ def get_available_stocks():
         if details["file"].exists():
             available.append({
                 "symbol": symbol,
-                "name": details["name"]
+                "name": details["name"],
             })
 
     return available
@@ -94,7 +107,7 @@ def get_stock_summary(symbol="NIFTY50"):
         "total_records": len(df),
         "latest_date": str(df["Date"].max().date()),
         "oldest_date": str(df["Date"].min().date()),
-        "latest_close": float(df["Close"].iloc[-1])
+        "latest_close": float(df["Close"].iloc[-1]),
     }
 
 

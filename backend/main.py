@@ -27,7 +27,9 @@ import numpy as np
 
 
 def _background_startup_sync():
-    """Run stale-data auto-update quietly when the backend boots."""
+    """Run stale-data auto-update quietly when running locally on startup."""
+    if os.getenv("RENDER") and os.getenv("AUTO_SYNC_ON_STARTUP", "false").lower() != "true":
+        return
     try:
         run_update(
             trigger="backend_startup",
