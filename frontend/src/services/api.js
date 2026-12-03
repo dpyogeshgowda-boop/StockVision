@@ -1,0 +1,85 @@
+import axios from "axios";
+
+const detectApiBaseUrl = () => {
+  if (import.meta.env.VITE_API_URL) {
+    return import.meta.env.VITE_API_URL.trim().replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const platform = window.Capacitor?.getPlatform?.();
+    if (platform === "android") {
+      return "http://10.0.2.2:8000";
+    }
+  }
+  return "http://127.0.0.1:8000";
+};
+
+export const API_BASE_URL = detectApiBaseUrl();
+
+const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 65000,
+});
+
+export const fetchAvailableStocks = async () => {
+  const { data } = await apiClient.get("/stocks");
+  return data;
+};
+
+export const fetchDataStatus = async () => {
+  const { data } = await apiClient.get("/data-status");
+  return data;
+};
+
+export const fetchUpdateProgress = async () => {
+  const { data } = await apiClient.get("/update-progress");
+  return data;
+};
+
+export const triggerMarketDataSync = async (force = true) => {
+  const { data } = await apiClient.post("/update-data", null, {
+    params: { force },
+  });
+  return data;
+};
+
+export const fetchMarketBundle = async (symbol) => {
+  const [summaryRes, marketRes, indicatorsRes, analysisRes] = await Promise.all([
+    apiClient.get("/market-summary", { params: { symbol } }),
+    apiClient.get("/market-data", { params: { symbol, limit: 2000 } }),
+    apiClient.get("/technical-indicators", { params: { symbol } }),
+    apiClient.get("/market-analysis", { params: { symbol }, timeout: 60000 }),
+  ]);
+
+  return {
+    summary: summaryRes.data,
+    marketData: marketRes.data.data || [],
+    technicalData: indicatorsRes.data.indicators || [],
+    analysis: analysisRes.data,
+  };
+};
+
+export const fetchLstmPrediction = async (symbol) => {
+  const { data } = await apiClient.get("/lstm-prediction", {
+    params: { symbol },
+    timeout: 180000,
+  });
+  return data;
+};
+
+export const fetchGarchForecast = async (symbol) => {
+  const { data } = await apiClient.get("/garch-forecast", {
+    params: { symbol },
+    timeout: 180000,
+  });
+  return data;
+};
+
+export const fetchBacktestResult = async (symbol) => {
+  const { data } = await apiClient.get("/backtest", {
+    params: { symbol },
+    timeout: 60000,
+  });
+  return data;
+};
+
+export default apiClient;

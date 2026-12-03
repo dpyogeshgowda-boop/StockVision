@@ -1,0 +1,38 @@
+# Python & Virtual Environments
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.keras/
+
+# Node & Frontend Build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
+# Android / Capacitor Build Artifacts
+frontend/android/.gradle/
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/local.properties
+
+# Logs, Caches & Generated Artifacts
+backend/cache/
+update_logs/
+stockvision_logs.txt
+*.log
+*.tmp
+*.png
+*.pkl
+*.keras
+
+# Environment & IDE
+.env
+.env.*
+!.env.example
+.idea/
+.DS_Store
+Thumbs.db

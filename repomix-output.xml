@@ -1,0 +1,219 @@
+This file is a merged representation of a subset of the codebase, containing files not matching ignore patterns, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of a subset of the repository's contents that is considered the most important context.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching these patterns are excluded: **/node_modules/**, **/build/**, **/data/**, **/update_logs/**
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+[backend]/
+  scheduler/
+    daily_updater.py
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="backend/scheduler/daily_updater.py">
+import pandas as pd
+import yfinance as yf
+from pathlib import Path
+from datetime import datetime
+import time
+
+# Project paths
+BASE_DIR = Path(__file__).resolve().parents[2]
+STOCK_DIR = BASE_DIR / "data" / "stocks"
+LOG_DIR = BASE_DIR / "update_logs"
+
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+# Start with TCS only
+TEST_STOCKS = {
+    "TCS": "TCS.NS"
+}
+
+
+def log_message(message):
+    """Print and save update messages."""
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    message = f"[{timestamp}] {message}"
+
+    print(message)
+
+    log_file = LOG_DIR / "daily_update.log"
+
+    with open(log_file, "a", encoding="utf-8") as file:
+        file.write(message + "\n")
+
+
+def update_stock(symbol, yahoo_symbol):
+    """Download new data and safely append it to the existing CSV."""
+
+    file_path = STOCK_DIR / f"{symbol}.csv"
+
+    if not file_path.exists():
+        log_message(f"{symbol}: Existing CSV file not found.")
+        return False
+
+    try:
+        # Read existing historical data
+        old_data = pd.read_csv(file_path)
+
+        old_data.columns = [
+            str(column).strip() for column in old_data.columns
+        ]
+
+        if "Date" not in old_data.columns or "Close" not in old_data.columns:
+            raise ValueError("CSV must contain Date and Close columns.")
+
+        old_data["Date"] = pd.to_datetime(
+            old_data["Date"], errors="coerce"
+        )
+
+        old_data = old_data.dropna(subset=["Date"])
+
+        latest_date = old_data["Date"].max()
+
+        log_message(
+            f"{symbol}: Latest existing date: {latest_date.date()}"
+        )
+
+        # Download recent data, including the latest date
+        new_data = yf.download(
+            yahoo_symbol,
+            period="5d",
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
+            threads=False
+        )
+
+        if new_data.empty:
+            log_message(f"{symbol}: No new data returned.")
+            return False
+
+        # Handle Yahoo Finance multi-level columns
+        if isinstance(new_data.columns, pd.MultiIndex):
+            new_data.columns = new_data.columns.get_level_values(0)
+
+        new_data = new_data.reset_index()
+
+        new_data.columns = [
+            str(column).strip() for column in new_data.columns
+        ]
+
+        if "Date" not in new_data.columns:
+            raise ValueError("Downloaded data does not contain Date.")
+
+        new_data["Date"] = pd.to_datetime(
+            new_data["Date"], errors="coerce"
+        )
+
+        new_data = new_data.dropna(subset=["Date"])
+
+        if "Close" not in new_data.columns:
+            raise ValueError("Downloaded data does not contain Close.")
+
+        # Combine old and downloaded data
+        combined = pd.concat(
+            [old_data, new_data],
+            ignore_index=True
+        )
+
+        # Remove duplicate dates and retain the latest downloaded values
+        combined = combined.drop_duplicates(
+            subset=["Date"],
+            keep="last"
+        )
+
+        combined = combined.sort_values("Date").reset_index(drop=True)
+
+        # Save safely using a temporary file
+        temp_file = file_path.with_suffix(".tmp")
+
+        combined.to_csv(temp_file, index=False)
+        temp_file.replace(file_path)
+
+        added_records = len(combined) - len(old_data)
+
+        log_message(
+            f"{symbol}: Update successful. "
+            f"New records: {max(0, added_records)}. "
+            f"Total records: {len(combined)}. "
+            f"Latest date: {combined['Date'].max().date()}"
+        )
+
+        return True
+
+    except Exception as error:
+        log_message(f"{symbol}: Update failed: {error}")
+        return False
+
+
+def run_update():
+    """Run the test updater."""
+
+    log_message("=" * 45)
+    log_message("STOCKVISION DAILY DATA UPDATE STARTED")
+
+    successful = 0
+    failed = 0
+
+    for symbol, yahoo_symbol in TEST_STOCKS.items():
+
+        if update_stock(symbol, yahoo_symbol):
+            successful += 1
+        else:
+            failed += 1
+
+        time.sleep(1)
+
+    log_message(
+        f"UPDATE FINISHED | Successful: {successful} | Failed: {failed}"
+    )
+
+    log_message("=" * 45)
+
+
+if __name__ == "__main__":
+    run_update()
+</file>
+
+</files>
