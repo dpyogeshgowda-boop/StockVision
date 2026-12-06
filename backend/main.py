@@ -9,7 +9,11 @@ from backend.prediction_service import (
 )
 from pathlib import Path
 from datetime import datetime
-from backend.analysis_service import generate_market_analysis, run_backtest
+from backend.analysis_service import (
+    analyze_candlesticks,
+    generate_market_analysis,
+    run_backtest,
+)
 from backend.scheduler.daily_updater import (
     get_update_progress,
     run_update,
@@ -467,6 +471,16 @@ def market_analysis(symbol: str = "NIFTY50"):
             status_code=500,
             detail=str(e)
         )
+@app.get("/candlestick-analysis")
+def candlestick_analysis(symbol: str = "NIFTY50", lookback: int = 120):
+    try:
+        return analyze_candlesticks(symbol.upper(), lookback=lookback)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/backtest")
 def backtest(symbol: str = "TCS"):
 

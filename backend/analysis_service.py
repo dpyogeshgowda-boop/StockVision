@@ -257,3 +257,312 @@ def run_backtest(symbol: str = "TCS", initial_capital: float = 100000.0) -> dict
             "Past strategy performance does not guarantee future results."
         ),
     }
+
+
+def _classify_candle_patterns(rows: list[dict]) -> list[dict]:
+    """Detect classic single- and multi-candle patterns over an ordered OHLC slice."""
+    detected = []
+
+    for i, c in enumerate(rows):
+        o, h, l, cl = c["open"], c["high"], c["low"], c["close"]
+        rng = max(h - l, 0.0)
+        if rng <= 0:
+            continue
+
+        body = abs(cl - o)
+        upper_wick = h - max(o, cl)
+        lower_wick = min(o, cl) - l
+        body_ratio = body / rng
+        is_bull = cl >= o
+
+        prev = rows[i - 1] if i >= 1 else None
+        prev2 = rows[i - 2] if i >= 2 else None
+
+        # Multi-candle patterns first (higher priority)
+        if prev is not None and prev2 is not None:
+            p2_body = prev2["close"] - prev2["open"]
+            p2_rng = max(prev2["high"] - prev2["low"], 1e-9)
+            p_body = abs(prev["close"] - prev["open"])
+            p_rng = max(prev["high"] - prev["low"], 1e-9)
+            midpoint_p2 = (prev2["open"] + prev2["close"]) / 2.0
+
+            if (
+                p2_body < 0
+                and abs(p2_body) / p2_rng >= 0.45
+                and p_body / p_rng <= 0.35
+                and is_bull
+                and body_ratio >= 0.45
+                and cl >= midpoint_p2
+            ):
+                detected.append(
+                    {
+                        "date": c["date"],
+                        "pattern": "Morning Star",
+                        "signal": "Bullish",
+                        "strength": "Strong",
+                        "description": (
+                            "3-candle bullish reversal: strong selling gave way to "
+                            "indecision followed by decisive buying above the first candle midpoint."
+                        ),
+                    }
+                )
+                continue
+
+            if (
+                p2_body > 0
+                and abs(p2_body) / p2_rng >= 0.45
+                and p_body / p_rng <= 0.35
+                and not is_bull
+                and body_ratio >= 0.45
+                and cl <= midpoint_p2
+            ):
+                detected.append(
+                    {
+                        "date": c["date"],
+                        "pattern": "Evening Star",
+                        "signal": "Bearish",
+                        "strength": "Strong",
+                        "description": (
+                            "3-candle bearish reversal: strong buying stalled into "
+                            "indecision before sellers pushed below the first candle midpoint."
+                        ),
+                    }
+                )
+                continue
+
+        if prev is not None:
+            prev_bull = prev["close"] >= prev["open"]
+            prev_body = abs(prev["close"] - prev["open"])
+
+            if (
+                not prev_bull
+                and is_bull
+                and prev_body > 0
+                and o <= prev["close"]
+                and cl >= prev["open"]
+                and body > prev_body * 1.05
+            ):
+                detected.append(
+                    {
+                        "date": c["date"],
+                        "pattern": "Bullish Engulfing",
+                        "signal": "Bullish",
+                        "strength": "Strong",
+                        "description": (
+                            "Green candle completely engulfed the prior red body, "
+                            "signaling a shift from selling to buying control."
+                        ),
+                    }
+                )
+                continue
+
+            if (
+                prev_bull
+                and not is_bull
+                and prev_body > 0
+                and o >= prev["close"]
+                and cl <= prev["open"]
+                and body > prev_body * 1.05
+            ):
+                detected.append(
+                    {
+                        "date": c["date"],
+                        "pattern": "Bearish Engulfing",
+                        "signal": "Bearish",
+                        "strength": "Strong",
+                        "description": (
+                            "Red candle completely engulfed the prior green body, "
+                            "pointing to renewed downward selling pressure."
+                        ),
+                    }
+                )
+                continue
+
+        # Single-candle patterns
+        if body_ratio <= 0.12:
+            detected.append(
+                {
+                    "date": c["date"],
+                    "pattern": "Doji",
+                    "signal": "Neutral",
+                    "strength": "Moderate",
+                    "description": (
+                        "Open and close finished nearly equal, showing buyer-seller "
+                        "equilibrium and potential pause or trend inflection."
+                    ),
+                }
+            )
+        elif body_ratio >= 0.82 and is_bull:
+            detected.append(
+                {
+                    "date": c["date"],
+                    "pattern": "Bullish Marubozu",
+                    "signal": "Bullish",
+                    "strength": "Strong",
+                    "description": (
+                        "Full-bodied green candle with minimal wicks, reflecting "
+                        "sustained buying conviction from open to close."
+                    ),
+                }
+            )
+        elif body_ratio >= 0.82 and not is_bull:
+            detected.append(
+                {
+                    "date": c["date"],
+                    "pattern": "Bearish Marubozu",
+                    "signal": "Bearish",
+                    "strength": "Strong",
+                    "description": (
+                        "Full-bodied red candle with minimal wicks, showing persistent "
+                        "selling pressure throughout the session."
+                    ),
+                }
+            )
+        elif (
+            lower_wick >= max(body * 2.0, rng * 0.55)
+            and upper_wick <= rng * 0.18
+            and prev is not None
+            and prev["close"] < prev["open"]
+        ):
+            detected.append(
+                {
+                    "date": c["date"],
+                    "pattern": "Hammer",
+                    "signal": "Bullish",
+                    "strength": "Moderate",
+                    "description": (
+                        "Long lower shadow after a dip indicates buyers rejected lower "
+                        "prices and stepped in near session highs."
+                    ),
+                }
+            )
+        elif (
+            upper_wick >= max(body * 2.0, rng * 0.55)
+            and lower_wick <= rng * 0.18
+            and prev is not None
+            and prev["close"] > prev["open"]
+        ):
+            detected.append(
+                {
+                    "date": c["date"],
+                    "pattern": "Shooting Star",
+                    "signal": "Bearish",
+                    "strength": "Moderate",
+                    "description": (
+                        "Long upper shadow after an advance shows intraday rally rejection "
+                        "and potential near-term resistance."
+                    ),
+                }
+            )
+
+    return detected
+
+
+def analyze_candlesticks(symbol: str = "NIFTY50", lookback: int = 120) -> dict:
+    """Compute OHLC candlestick series, latest candle anatomy, and pattern signals."""
+    symbol = symbol.upper()
+    df = get_historical_data(symbol)
+
+    required_cols = {"Date", "Open", "High", "Low", "Close"}
+    if not required_cols.issubset(set(df.columns)):
+        raise ValueError(f"OHLC columns are not available for {symbol}.")
+
+    ohlc = df.dropna(subset=["Open", "High", "Low", "Close"]).copy()
+    if len(ohlc) < 10:
+        raise ValueError(f"Insufficient OHLC records to run candlestick analysis for {symbol}.")
+
+    lookback = min(max(int(lookback), 20), 250)
+    recent = ohlc.tail(lookback).copy()
+
+    candles = []
+    for _, row in recent.iterrows():
+        o = round(float(row["Open"]), 2)
+        h = round(float(row["High"]), 2)
+        l = round(float(row["Low"]), 2)
+        cl = round(float(row["Close"]), 2)
+        vol = int(row["Volume"]) if "Volume" in recent.columns and pd.notna(row["Volume"]) else 0
+        candles.append(
+            {
+                "date": row["Date"].strftime("%Y-%m-%d"),
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": cl,
+                "volume": vol,
+                "wickRange": [l, h],
+                "isBullish": cl >= o,
+            }
+        )
+
+    detected = _classify_candle_patterns(candles)
+    pattern_by_date = {item["date"]: item for item in detected}
+    for candle in candles:
+        if candle["date"] in pattern_by_date:
+            candle["pattern"] = pattern_by_date[candle["date"]]["pattern"]
+            candle["patternSignal"] = pattern_by_date[candle["date"]]["signal"]
+
+    latest = candles[-1]
+    latest_range = max(latest["high"] - latest["low"], 0.0)
+    latest_body = abs(latest["close"] - latest["open"])
+    upper_wick = round(latest["high"] - max(latest["open"], latest["close"]), 2)
+    lower_wick = round(min(latest["open"], latest["close"]) - latest["low"], 2)
+    body_percent = round((latest_body / latest_range) * 100.0, 1) if latest_range > 0 else 0.0
+    candle_change_pct = (
+        round(((latest["close"] - latest["open"]) / latest["open"]) * 100.0, 2)
+        if latest["open"] > 0
+        else 0.0
+    )
+
+    last_20 = candles[-20:]
+    bullish_20 = sum(1 for c in last_20 if c["isBullish"])
+    bearish_20 = len(last_20) - bullish_20
+    avg_range_pct = round(
+        float(
+            np.mean(
+                [
+                    ((c["high"] - c["low"]) / c["open"]) * 100.0
+                    for c in last_20
+                    if c["open"] > 0
+                ]
+            )
+        ),
+        2,
+    )
+
+    latest_pattern = detected[-1] if detected else None
+    if bullish_20 >= 12:
+        overall_bias = "Bullish Pressure"
+    elif bearish_20 >= 12:
+        overall_bias = "Bearish Pressure"
+    else:
+        overall_bias = "Balanced / Consolidation"
+
+    return {
+        "symbol": symbol,
+        "company": STOCKS[symbol]["name"],
+        "lookback": len(candles),
+        "latest_candle": {
+            **latest,
+            "candle_type": "Bullish" if latest["isBullish"] else "Bearish",
+            "body_size": round(latest_body, 2),
+            "upper_wick": upper_wick,
+            "lower_wick": lower_wick,
+            "total_range": round(latest_range, 2),
+            "body_percent": body_percent,
+            "intraday_change_percent": candle_change_pct,
+        },
+        "summary": {
+            "bullish_sessions_20d": bullish_20,
+            "bearish_sessions_20d": bearish_20,
+            "avg_daily_range_percent": avg_range_pct,
+            "overall_bias": overall_bias,
+            "patterns_found": len(detected),
+            "latest_pattern": latest_pattern,
+        },
+        "detected_patterns": list(reversed(detected[-12:])),
+        "candles": candles,
+        "disclaimer": (
+            "Candlestick patterns reflect historical price action and should be confirmed "
+            "with volume and trend indicators before making trading decisions."
+        ),
+    }

@@ -43,18 +43,23 @@ export const triggerMarketDataSync = async (force = true) => {
 };
 
 export const fetchMarketBundle = async (symbol) => {
-  const [summaryRes, marketRes, indicatorsRes, analysisRes] = await Promise.all([
-    apiClient.get("/market-summary", { params: { symbol } }),
-    apiClient.get("/market-data", { params: { symbol, limit: 2000 } }),
-    apiClient.get("/technical-indicators", { params: { symbol } }),
-    apiClient.get("/market-analysis", { params: { symbol }, timeout: 60000 }),
-  ]);
+  const [summaryRes, marketRes, indicatorsRes, analysisRes, candleRes] =
+    await Promise.all([
+      apiClient.get("/market-summary", { params: { symbol } }),
+      apiClient.get("/market-data", { params: { symbol, limit: 2000 } }),
+      apiClient.get("/technical-indicators", { params: { symbol } }),
+      apiClient.get("/market-analysis", { params: { symbol }, timeout: 60000 }),
+      apiClient.get("/candlestick-analysis", {
+        params: { symbol, lookback: 130 },
+      }),
+    ]);
 
   return {
     summary: summaryRes.data,
     marketData: marketRes.data.data || [],
     technicalData: indicatorsRes.data.indicators || [],
     analysis: analysisRes.data,
+    candlesticks: candleRes.data,
   };
 };
 

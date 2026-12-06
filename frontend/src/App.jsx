@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Bell,
   BrainCircuit,
+  ChartCandlestick,
   ChartNoAxesCombined,
   CheckCircle2,
   Database,
@@ -19,6 +20,7 @@ import {
 import {
   Area,
   AreaChart,
+  Bar,
   CartesianGrid,
   ComposedChart,
   Legend,
@@ -61,10 +63,17 @@ const PERIOD_OPTIONS = [
   { key: "5Y", label: "5Y", days: 1825 },
 ];
 
+const CANDLE_RANGES = [
+  { key: "1M", label: "1M (22d)", count: 22 },
+  { key: "3M", label: "3M (60d)", count: 60 },
+  { key: "6M", label: "6M (120d)", count: 120 },
+];
+
 const SECTIONS = [
   { name: "Dashboard", id: "dashboard", icon: LayoutDashboard },
   { name: "Market Trends", id: "market-trends", icon: TrendingUp },
   { name: "Technical Analysis", id: "technical-analysis", icon: ChartNoAxesCombined },
+  { name: "Candlestick Analysis", id: "candlestick-analysis", icon: ChartCandlestick },
   { name: "AI Market Insights", id: "ai-market-insights", icon: Sparkles },
   { name: "AI Prediction", id: "ai-prediction", icon: BrainCircuit },
   { name: "Volatility Analysis", id: "volatility-analysis", icon: Activity },
@@ -107,6 +116,98 @@ function GlassChartTooltip({ active, payload, label, isPercent = false, isCurren
   );
 }
 
+function CandlestickShape(props) {
+  const { x = 0, y = 0, width = 8, height = 0, payload } = props;
+  if (!payload || payload.open == null || payload.close == null) return null;
+
+  const { open, high, low, close, pattern } = payload;
+  const isBullish = close >= open;
+  const color = isBullish ? "#4ade80" : "#fb7185";
+  const span = Math.max(high - low, 1e-6);
+  const absHeight = Math.abs(height);
+  const topY = height >= 0 ? y : y + height;
+
+  const priceToY = (price) => topY + ((high - price) / span) * absHeight;
+  const openY = priceToY(open);
+  const closeY = priceToY(close);
+  const bodyTop = Math.min(openY, closeY);
+  const bodyHeight = Math.max(Math.abs(closeY - openY), 2);
+  const candleWidth = Math.max(Math.min(width * 0.68, 14), 3);
+  const bodyX = x + (width - candleWidth) / 2;
+  const wickX = x + width / 2;
+
+  return (
+    <g>
+      <line
+        x1={wickX}
+        y1={topY}
+        x2={wickX}
+        y2={topY + absHeight}
+        stroke={color}
+        strokeWidth={1.5}
+      />
+      <rect
+        x={bodyX}
+        y={bodyTop}
+        width={candleWidth}
+        height={bodyHeight}
+        rx={1.5}
+        fill={isBullish ? "rgba(74, 222, 128, 0.85)" : "rgba(251, 113, 133, 0.88)"}
+        stroke={pattern ? "#38bdf8" : color}
+        strokeWidth={pattern ? 1.5 : 0.8}
+      />
+      {pattern && (
+        <circle cx={wickX} cy={Math.max(topY - 6, 4)} r={3} fill="#38bdf8" />
+      )}
+    </g>
+  );
+}
+
+function GlassCandlestickTooltip({ active, payload }) {
+  if (!active || !payload || !payload.length) return null;
+  const d = payload[0]?.payload;
+  if (!d) return null;
+
+  const pct = d.open > 0 ? ((d.close - d.open) / d.open) * 100 : 0;
+  const isBull = d.close >= d.open;
+
+  return (
+    <div className="custom-tooltip">
+      <div className="custom-tooltip-date">
+        {d.date} ·{" "}
+        <span style={{ color: isBull ? "#4ade80" : "#fb7185", fontWeight: 700 }}>
+          {isBull ? "Bullish" : "Bearish"} ({pct >= 0 ? "+" : ""}
+          {pct.toFixed(2)}%)
+        </span>
+      </div>
+      <div className="custom-tooltip-row">
+        <span style={{ color: "#94a3b8" }}>Open</span>
+        <span className="custom-tooltip-value">{formatPrice(d.open)}</span>
+      </div>
+      <div className="custom-tooltip-row">
+        <span style={{ color: "#4ade80" }}>High</span>
+        <span className="custom-tooltip-value">{formatPrice(d.high)}</span>
+      </div>
+      <div className="custom-tooltip-row">
+        <span style={{ color: "#fb7185" }}>Low</span>
+        <span className="custom-tooltip-value">{formatPrice(d.low)}</span>
+      </div>
+      <div className="custom-tooltip-row">
+        <span style={{ color: "#38bdf8" }}>Close</span>
+        <span className="custom-tooltip-value">{formatPrice(d.close)}</span>
+      </div>
+      {d.pattern && (
+        <div className="custom-tooltip-row" style={{ marginTop: 6 }}>
+          <span style={{ color: "#facc15" }}>Pattern</span>
+          <span className="custom-tooltip-value" style={{ color: "#facc15" }}>
+            {d.pattern}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [stocks, setStocks] = useState([]);
   const [selectedStock, setSelectedStock] = useState("NIFTY50");
@@ -115,6 +216,8 @@ function App() {
   const [marketData, setMarketData] = useState([]);
   const [technicalData, setTechnicalData] = useState([]);
   const [marketAnalysis, setMarketAnalysis] = useState(null);
+  const [candlestickData, setCandlestickData] = useState(null);
+  const [candleRange, setCandleRange] = useState("3M");
 
   const [lstmResult, setLstmResult] = useState(null);
   const [predictionLoading, setPredictionLoading] = useState(false);
@@ -209,6 +312,7 @@ function App() {
         setMarketData(bundle.marketData);
         setTechnicalData(bundle.technicalData);
         setMarketAnalysis(bundle.analysis);
+        setCandlestickData(bundle.candlesticks || null);
         setLstmResult(null);
         setPredictionError("");
         setGarchResult(null);
@@ -247,6 +351,7 @@ function App() {
         setMarketData([]);
         setTechnicalData([]);
         setMarketAnalysis(null);
+        setCandlestickData(null);
         setAnalysisError(detail);
         setConnected(false);
       } finally {
@@ -1060,6 +1165,226 @@ function App() {
             RSI above 70 may indicate overbought conditions; RSI below 30 may
             indicate oversold conditions.
           </p>
+        </section>
+
+        {/* CANDLESTICK ANALYSIS */}
+        <section className="chart-section" id="candlestick-analysis">
+          <div className="section-heading">
+            <div>
+              <h2>Candlestick Analysis</h2>
+              <p>
+                OHLC price action, candle anatomy &amp; pattern detection for{" "}
+                {candlestickData?.company ||
+                  selectedCompany?.name ||
+                  selectedStock}
+              </p>
+            </div>
+
+            <div className="period-pills">
+              {CANDLE_RANGES.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`period-pill ${
+                    candleRange === item.key ? "active" : ""
+                  }`}
+                  onClick={() => setCandleRange(item.key)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="loading-box">Loading OHLC candlestick data...</div>
+          ) : candlestickData?.candles?.length > 0 ? (
+            <>
+              <div className="stats-grid" style={{ marginTop: 18 }}>
+                <div className="stat-card">
+                  <p>Latest Candle</p>
+                  <h2
+                    style={{
+                      color:
+                        candlestickData.latest_candle?.candle_type === "Bullish"
+                          ? "#4ade80"
+                          : "#fb7185",
+                    }}
+                  >
+                    {candlestickData.latest_candle?.candle_type || "--"}
+                  </h2>
+                  <span>
+                    Intraday:{" "}
+                    {candlestickData.latest_candle?.intraday_change_percent >= 0
+                      ? "+"
+                      : ""}
+                    {candlestickData.latest_candle?.intraday_change_percent ?? 0}%
+                  </span>
+                </div>
+
+                <div className="stat-card">
+                  <p>Body-to-Range Ratio</p>
+                  <h2>
+                    {candlestickData.latest_candle?.body_percent ?? "--"}%
+                  </h2>
+                  <span>
+                    Range:{" "}
+                    {formatPrice(candlestickData.latest_candle?.total_range)}
+                  </span>
+                </div>
+
+                <div className="stat-card">
+                  <p>20-Day Candle Breadth</p>
+                  <h2>
+                    {candlestickData.summary?.bullish_sessions_20d ?? 0} Bull /{" "}
+                    {candlestickData.summary?.bearish_sessions_20d ?? 0} Bear
+                  </h2>
+                  <span>
+                    Avg daily swing:{" "}
+                    {candlestickData.summary?.avg_daily_range_percent ?? "--"}%
+                  </span>
+                </div>
+
+                <div className="stat-card">
+                  <p>Price Action Bias</p>
+                  <h2 style={{ fontSize: "19px" }}>
+                    {candlestickData.summary?.overall_bias || "--"}
+                  </h2>
+                  <span>
+                    {candlestickData.summary?.latest_pattern
+                      ? `Latest: ${candlestickData.summary.latest_pattern.pattern} (${candlestickData.summary.latest_pattern.date})`
+                      : `${candlestickData.summary?.patterns_found ?? 0} patterns detected`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="chart-container" style={{ marginTop: 22 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={candlestickData.candles.slice(
+                      -(
+                        CANDLE_RANGES.find((r) => r.key === candleRange)
+                          ?.count || 60
+                      )
+                    )}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="rgba(148, 163, 184, 0.12)"
+                    />
+                    <XAxis
+                      dataKey="date"
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: "#94a3b8" }}
+                      minTickGap={28}
+                    />
+                    <YAxis
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: "#94a3b8" }}
+                      domain={["dataMin", "dataMax"]}
+                      padding={{ top: 18, bottom: 18 }}
+                      tickFormatter={(v) =>
+                        `₹${Number(v).toLocaleString("en-IN")}`
+                      }
+                    />
+                    <Tooltip
+                      content={<GlassCandlestickTooltip />}
+                      cursor={{ fill: "rgba(56, 189, 248, 0.08)" }}
+                    />
+                    <Bar
+                      dataKey="wickRange"
+                      name="OHLC Candle"
+                      shape={<CandlestickShape />}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+
+              {candlestickData.latest_candle && (
+                <div className="anatomy-bar">
+                  <div className="anatomy-chip">
+                    <span>Open:</span>
+                    <strong>
+                      {formatPrice(candlestickData.latest_candle.open)}
+                    </strong>
+                  </div>
+                  <div className="anatomy-chip">
+                    <span>High:</span>
+                    <strong style={{ color: "#4ade80" }}>
+                      {formatPrice(candlestickData.latest_candle.high)}
+                    </strong>
+                  </div>
+                  <div className="anatomy-chip">
+                    <span>Low:</span>
+                    <strong style={{ color: "#fb7185" }}>
+                      {formatPrice(candlestickData.latest_candle.low)}
+                    </strong>
+                  </div>
+                  <div className="anatomy-chip">
+                    <span>Close:</span>
+                    <strong style={{ color: "#38bdf8" }}>
+                      {formatPrice(candlestickData.latest_candle.close)}
+                    </strong>
+                  </div>
+                  <div className="anatomy-chip">
+                    <span>Upper Wick:</span>
+                    <strong>
+                      {formatPrice(candlestickData.latest_candle.upper_wick)}
+                    </strong>
+                  </div>
+                  <div className="anatomy-chip">
+                    <span>Lower Wick:</span>
+                    <strong>
+                      {formatPrice(candlestickData.latest_candle.lower_wick)}
+                    </strong>
+                  </div>
+                </div>
+              )}
+
+              {candlestickData.detected_patterns?.length > 0 && (
+                <>
+                  <h3 style={{ marginTop: 22, marginBottom: 4 }}>
+                    Recent Candlestick Patterns
+                  </h3>
+                  <p style={{ margin: 0, fontSize: "13px", color: "#94a3b8" }}>
+                    Blue dots on the chart highlight detected pattern sessions
+                  </p>
+                  <div className="candle-patterns-grid">
+                    {candlestickData.detected_patterns
+                      .slice(0, 6)
+                      .map((item) => (
+                        <div
+                          className="pattern-card"
+                          key={`${item.date}-${item.pattern}`}
+                        >
+                          <div className="pattern-card-head">
+                            <span className="pattern-name">{item.pattern}</span>
+                            <span
+                              className={`signal-pill ${(item.signal || "neutral").toLowerCase()}`}
+                            >
+                              {item.signal}
+                            </span>
+                          </div>
+                          <span className="pattern-date">
+                            {item.date} · {item.strength} signal
+                          </span>
+                          <p>{item.description}</p>
+                        </div>
+                      ))}
+                  </div>
+                </>
+              )}
+
+              <small className="disclaimer-note">
+                {candlestickData.disclaimer}
+              </small>
+            </>
+          ) : (
+            <div className="loading-box">
+              Candlestick OHLC data is not available for this selection.
+            </div>
+          )}
         </section>
 
         {/* AI MARKET INSIGHTS */}
