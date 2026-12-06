@@ -117,6 +117,7 @@ def _download_history(yahoo_symbol: str, latest_date: pd.Timestamp) -> pd.DataFr
         auto_adjust=True,
         progress=False,
         threads=False,
+        timeout=10,
     )
 
     if new_data.empty:
@@ -202,7 +203,73 @@ def update_nifty_index() -> bool:
         return False
 
 
-def update_stock(symbol: str) -> bool:
+def _extract_ticker_frame(batch_df: pd.DataFrame, yahoo_symbol: str) -> pd.DataFrame:
+    """Extract and normalize a single ticker DataFrame from a batch yf.download result."""
+    if batch_df is None or batch_df.empty:
+        return pd.DataFrame()
+
+    if isinstance(batch_df.columns, pd.MultiIndex):
+        level0 = set(batch_df.columns.get_level_values(0))
+        if yahoo_symbol in level0:
+            sub = batch_df[yahoo_symbol].copy()
+        else:
+            return pd.DataFrame()
+    else:
+        sub = batch_df.copy()
+
+    sub = sub.reset_index()
+    sub.columns = sub.columns.astype(str).str.strip()
+    if "Date" not in sub.columns or "Close" not in sub.columns:
+        return pd.DataFrame()
+
+    sub["Date"] = pd.to_datetime(sub["Date"], errors="coerce", utc=True).dt.tz_localize(None)
+    sub = sub.dropna(subset=["Date", "Close"])
+    return sub
+
+
+def _merge_stock_csv(symbol: str, new_data: pd.DataFrame) -> bool:
+    """Merge downloaded candles into data/stocks/<SYMBOL>.csv atomically."""
+    file_path = STOCK_DIR / f"{symbol}.csv"
+    if not file_path.exists():
+        log_message(f"{symbol}: CSV file not found.")
+        return False
+
+    old_data = pd.read_csv(file_path)
+    old_data.columns = old_data.columns.astype(str).str.strip()
+    if "Date" not in old_data.columns or "Close" not in old_data.columns:
+        raise ValueError("Existing CSV must contain Date and Close.")
+
+    old_data["Date"] = pd.to_datetime(old_data["Date"], errors="coerce").dt.tz_localize(None)
+    old_data = old_data.dropna(subset=["Date"])
+    if old_data.empty:
+        raise ValueError("Existing CSV contains no valid dates.")
+
+    existing_dates = set(old_data["Date"].dt.normalize())
+    new_data = new_data.copy()
+    new_data["Date"] = new_data["Date"].dt.normalize()
+    new_dates = set(new_data["Date"]) - existing_dates
+
+    combined = pd.concat([old_data, new_data], ignore_index=True)
+    combined = combined.drop_duplicates(subset=["Date"], keep="last")
+    combined = combined.sort_values("Date").reset_index(drop=True)
+
+    if not new_dates:
+        return True
+
+    temp_file = file_path.with_suffix(".tmp")
+    combined.to_csv(temp_file, index=False)
+    temp_file.replace(file_path)
+
+    log_message(
+        f"{symbol}: Updated successfully. "
+        f"New records: {len(new_dates)}. "
+        f"Total records: {len(combined)}. "
+        f"Latest date: {combined['Date'].max().date()}"
+    )
+    return True
+
+
+def update_stock(symbol: str, preloaded_data: pd.DataFrame = None) -> bool:
     """Download and append new daily stock data."""
     file_path = STOCK_DIR / f"{symbol}.csv"
 
@@ -211,6 +278,9 @@ def update_stock(symbol: str) -> bool:
         return False
 
     try:
+        if preloaded_data is not None and not preloaded_data.empty:
+            return _merge_stock_csv(symbol, preloaded_data)
+
         old_data = pd.read_csv(file_path)
         old_data.columns = old_data.columns.astype(str).str.strip()
 
@@ -223,38 +293,13 @@ def update_stock(symbol: str) -> bool:
         if old_data.empty:
             raise ValueError("Existing CSV contains no valid dates.")
 
-        existing_dates = set(old_data["Date"].dt.normalize())
         latest_date = old_data["Date"].max()
-
         new_data = _download_history(f"{symbol}.NS", latest_date)
         if new_data.empty:
             log_message(f"{symbol}: No new data returned.")
             return False
 
-        new_data["Date"] = new_data["Date"].dt.normalize()
-        new_dates = set(new_data["Date"]) - existing_dates
-
-        combined = pd.concat([old_data, new_data], ignore_index=True)
-        combined = combined.drop_duplicates(subset=["Date"], keep="last")
-        combined = combined.sort_values("Date").reset_index(drop=True)
-
-        if not new_dates:
-            log_message(
-                f"{symbol}: Already up to date. Latest date: {combined['Date'].max().date()}"
-            )
-            return True
-
-        temp_file = file_path.with_suffix(".tmp")
-        combined.to_csv(temp_file, index=False)
-        temp_file.replace(file_path)
-
-        log_message(
-            f"{symbol}: Updated successfully. "
-            f"New records: {len(new_dates)}. "
-            f"Total records: {len(combined)}. "
-            f"Latest date: {combined['Date'].max().date()}"
-        )
-        return True
+        return _merge_stock_csv(symbol, new_data)
 
     except Exception as error:
         log_message(f"{symbol}: Update failed: {error}")
@@ -358,17 +403,39 @@ def run_update(
         _PROGRESS_STATE["successful"] = successful
         _PROGRESS_STATE["failed"] = failed
 
-        # 2. Update all 50 constituent companies
-        for index, symbol in enumerate(symbols, start=1):
-            _PROGRESS_STATE["current_symbol"] = symbol
-            if update_stock(symbol):
-                successful += 1
-            else:
-                failed += 1
+        # 2. Batch download constituent companies in chunks for speed & stability
+        batch_size = 25
+        for start in range(0, len(symbols), batch_size):
+            chunk = symbols[start : start + batch_size]
+            yahoo_chunk = [f"{sym}.NS" for sym in chunk]
+            _PROGRESS_STATE["current_symbol"] = f"{chunk[0]}..{chunk[-1]}"
 
-            _PROGRESS_STATE["processed"] = index + 1
-            _PROGRESS_STATE["successful"] = successful
-            _PROGRESS_STATE["failed"] = failed
+            batch_df = pd.DataFrame()
+            try:
+                batch_df = yf.download(
+                    yahoo_chunk,
+                    period="1mo",
+                    interval="1d",
+                    group_by="ticker",
+                    auto_adjust=True,
+                    progress=False,
+                    threads=False,
+                    timeout=15,
+                )
+            except Exception as batch_err:
+                log_message(f"Batch download warning ({chunk[0]}..{chunk[-1]}): {batch_err}")
+
+            for offset, symbol in enumerate(chunk):
+                _PROGRESS_STATE["current_symbol"] = symbol
+                preloaded = _extract_ticker_frame(batch_df, f"{symbol}.NS")
+                if update_stock(symbol, preloaded_data=preloaded):
+                    successful += 1
+                else:
+                    failed += 1
+
+                _PROGRESS_STATE["processed"] = start + offset + 2
+                _PROGRESS_STATE["successful"] = successful
+                _PROGRESS_STATE["failed"] = failed
 
             if delay_seconds > 0:
                 time.sleep(delay_seconds)

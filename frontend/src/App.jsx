@@ -129,6 +129,7 @@ function App() {
   const [backtestError, setBacktestError] = useState("");
 
   const [loading, setLoading] = useState(true);
+  const [backendReady, setBackendReady] = useState(false);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
   const [error, setError] = useState("");
@@ -154,14 +155,33 @@ function App() {
   const wasUpdatingRef = useRef(false);
 
   const loadStocks = useCallback(async () => {
-    try {
+    const fetchList = async () => {
       const data = await fetchAvailableStocks();
       setStocks(data.stocks || []);
       setConnected(true);
+      setBackendReady(true);
+    };
+
+    try {
+      setError("");
+      try {
+        await fetchList();
+      } catch (firstErr) {
+        if (!firstErr.response || firstErr.response.status >= 500) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          await fetchList();
+        } else {
+          throw firstErr;
+        }
+      }
     } catch (err) {
       console.error("Stock List Error:", err);
-      setError("Unable to connect to the StockVision backend.");
+      setError(
+        "Unable to reach the StockVision backend (if hosted on Render free tier, wait ~30s and click Retry)."
+      );
       setConnected(false);
+      setBackendReady(false);
+      setLoading(false);
     }
   }, []);
 
@@ -257,10 +277,10 @@ function App() {
   }, [loadStocks, loadDataStatus]);
 
   useEffect(() => {
-    if (selectedStock) {
+    if (backendReady && selectedStock) {
       loadMarketData(selectedStock);
     }
-  }, [selectedStock, loadMarketData]);
+  }, [backendReady, selectedStock, loadMarketData]);
 
   // Poll live sync progress while an automatic/manual update is running,
   // then reload the active stock automatically once finished.
@@ -612,7 +632,17 @@ function App() {
           <div className="error-box">
             <AlertCircle size={20} />
             <span>{error}</span>
-            <button type="button" onClick={() => loadMarketData()}>
+            <button
+              type="button"
+              onClick={() => {
+                if (!backendReady) {
+                  loadStocks();
+                  loadDataStatus();
+                } else {
+                  loadMarketData();
+                }
+              }}
+            >
               Retry
             </button>
           </div>
