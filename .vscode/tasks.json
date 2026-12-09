@@ -37,6 +37,32 @@
       }
     },
     {
+      "label": "Start Node.js + MongoDB Backend",
+      "type": "shell",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "options": {
+        "cwd": "${workspaceFolder}\\node-backend"
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "node-express",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Restarting|MongoDB|Gateway|Express",
+          "endsPattern": "Express server listening on"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "stockvision"
+      }
+    },
+    {
       "label": "Start Frontend (Vite)",
       "type": "shell",
       "command": "npm",
@@ -66,6 +92,7 @@
       "label": "Start StockVision (Backend + Frontend)",
       "dependsOn": [
         "Start Backend (FastAPI)",
+        "Start Node.js + MongoDB Backend",
         "Start Frontend (Vite)"
       ],
       "dependsOrder": "parallel",

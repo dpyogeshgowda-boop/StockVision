@@ -5,6 +5,8 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Bell,
+  Bookmark,
+  BookmarkCheck,
   BrainCircuit,
   ChartCandlestick,
   ChartNoAxesCombined,
@@ -15,6 +17,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TrendingUp,
 } from "lucide-react";
 import {
@@ -34,13 +37,21 @@ import {
 } from "recharts";
 
 import {
+  createResearchNote,
+  deleteResearchNote,
   fetchAvailableStocks,
   fetchBacktestResult,
   fetchDataStatus,
   fetchGarchForecast,
   fetchLstmPrediction,
   fetchMarketBundle,
+  fetchNodeHealth,
+  fetchResearchNotes,
   fetchUpdateProgress,
+  fetchWatchlist,
+  NODE_API_BASE_URL,
+  removeWatchlistItem,
+  saveWatchlistItem,
   triggerMarketDataSync,
 } from "./services/api";
 import "./App.css";
@@ -78,6 +89,7 @@ const SECTIONS = [
   { name: "AI Prediction", id: "ai-prediction", icon: BrainCircuit },
   { name: "Volatility Analysis", id: "volatility-analysis", icon: Activity },
   { name: "Backtesting", id: "backtesting", icon: ShieldCheck },
+  { name: "Watchlist & Notes", id: "watchlist-notes", icon: BookmarkCheck },
 ];
 
 function formatPrice(value) {
@@ -253,6 +265,17 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
+  // Node.js + MongoDB Watchlist & Research Notes states
+  const [nodeStatus, setNodeStatus] = useState(null);
+  const [watchlist, setWatchlist] = useState([]);
+  const [researchNotes, setResearchNotes] = useState([]);
+  const [mongoError, setMongoError] = useState("");
+  const [mongoBusy, setMongoBusy] = useState(false);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteSentiment, setNoteSentiment] = useState("Bullish");
+  const [noteSummary, setNoteSummary] = useState("");
+  const [targetPriceInput, setTargetPriceInput] = useState("");
+
   const searchRef = useRef(null);
   const notifRef = useRef(null);
   const wasUpdatingRef = useRef(false);
@@ -381,6 +404,34 @@ function App() {
     loadDataStatus();
   }, [loadStocks, loadDataStatus]);
 
+  const loadMongoWorkspace = useCallback(async () => {
+    if (!NODE_API_BASE_URL) return;
+    try {
+      const health = await fetchNodeHealth();
+      setNodeStatus(health);
+      if (health?.mongodb?.connected) {
+        const [wlRes, notesRes] = await Promise.all([
+          fetchWatchlist(),
+          fetchResearchNotes(),
+        ]);
+        setWatchlist(wlRes.items || []);
+        setResearchNotes(notesRes.notes || []);
+        setMongoError("");
+      } else {
+        setMongoError(
+          health?.mongodb?.error ||
+            "MongoDB is disconnected. Start MongoDB service or check node-backend/.env."
+        );
+      }
+    } catch {
+      setNodeStatus(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMongoWorkspace();
+  }, [loadMongoWorkspace]);
+
   useEffect(() => {
     if (backendReady && selectedStock) {
       loadMarketData(selectedStock);
@@ -496,6 +547,78 @@ function App() {
       );
     } finally {
       setBacktestLoading(false);
+    }
+  };
+
+  const isCurrentWatchlisted = useMemo(
+    () => watchlist.some((item) => item.symbol === selectedStock),
+    [watchlist, selectedStock]
+  );
+
+  const handleToggleWatchlist = async () => {
+    if (!NODE_API_BASE_URL) return;
+    try {
+      setMongoBusy(true);
+      setMongoError("");
+      if (isCurrentWatchlisted) {
+        await removeWatchlistItem(selectedStock);
+      } else {
+        await saveWatchlistItem({
+          symbol: selectedStock,
+          name: selectedCompany?.name || selectedStock,
+          targetPrice: targetPriceInput ? Number(targetPriceInput) : null,
+        });
+      }
+      const wlRes = await fetchWatchlist();
+      setWatchlist(wlRes.items || []);
+    } catch (err) {
+      setMongoError(
+        err.response?.data?.detail ||
+          "Could not update MongoDB watchlist. Ensure Node.js & MongoDB are running."
+      );
+    } finally {
+      setMongoBusy(false);
+    }
+  };
+
+  const handleSaveNote = async (e) => {
+    e.preventDefault();
+    if (!noteTitle.trim() || !noteSummary.trim()) return;
+    try {
+      setMongoBusy(true);
+      setMongoError("");
+      await createResearchNote({
+        symbol: selectedStock,
+        title: noteTitle.trim(),
+        sentiment: noteSentiment,
+        summary: noteSummary.trim(),
+        priceAtNote: latestPrice ?? null,
+      });
+      setNoteTitle("");
+      setNoteSummary("");
+      const notesRes = await fetchResearchNotes();
+      setResearchNotes(notesRes.notes || []);
+    } catch (err) {
+      setMongoError(
+        err.response?.data?.detail ||
+          "Could not save research note to MongoDB."
+      );
+    } finally {
+      setMongoBusy(false);
+    }
+  };
+
+  const handleDeleteNote = async (id) => {
+    try {
+      setMongoBusy(true);
+      await deleteResearchNote(id);
+      setResearchNotes((prev) => prev.filter((item) => item._id !== id));
+    } catch (err) {
+      setMongoError(
+        err.response?.data?.detail || "Could not delete note from MongoDB."
+      );
+    } finally {
+      setMongoBusy(false);
     }
   };
 
@@ -792,6 +915,23 @@ function App() {
               >
                 <RefreshCw size={17} className={loading ? "spin" : ""} />
               </button>
+
+              {NODE_API_BASE_URL && (
+                <button
+                  type="button"
+                  className={`watchlist-save-btn ${isCurrentWatchlisted ? "saved" : ""}`}
+                  onClick={handleToggleWatchlist}
+                  disabled={mongoBusy || !nodeStatus?.mongodb?.connected}
+                  title="Save to MongoDB Watchlist"
+                >
+                  {isCurrentWatchlisted ? (
+                    <BookmarkCheck size={15} />
+                  ) : (
+                    <Bookmark size={15} />
+                  )}
+                  <span>{isCurrentWatchlisted ? "Saved" : "Watchlist"}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2073,6 +2213,223 @@ function App() {
             )}
           </div>
         </section>
+
+        {/* NODE.JS + MONGODB WATCHLIST & RESEARCH JOURNAL */}
+        {NODE_API_BASE_URL && (
+          <section className="chart-section" id="watchlist-notes">
+            <div className="section-heading">
+              <div>
+                <h2>Watchlist &amp; Research Notes</h2>
+                <p>
+                  Persisted in MongoDB via the Node.js Express backend (
+                  <code>{NODE_API_BASE_URL}</code>)
+                </p>
+              </div>
+              <span
+                className="model-tag"
+                style={{
+                  color: nodeStatus?.mongodb?.connected ? "#4ade80" : "#fb7185",
+                  borderColor: nodeStatus?.mongodb?.connected
+                    ? "rgba(74, 222, 128, 0.35)"
+                    : "rgba(251, 113, 133, 0.35)",
+                }}
+              >
+                {nodeStatus?.mongodb?.connected
+                  ? `MongoDB Connected (${nodeStatus.mongodb.database})`
+                  : nodeStatus
+                    ? "MongoDB Disconnected"
+                    : "Node.js Backend Offline"}
+              </span>
+            </div>
+
+            {mongoError && (
+              <div className="error-box" style={{ marginTop: 14 }}>
+                <AlertCircle size={18} />
+                <span>{mongoError}</span>
+                <button type="button" onClick={loadMongoWorkspace}>
+                  Reconnect
+                </button>
+              </div>
+            )}
+
+            <div className="mongo-split-grid">
+              {/* Saved Watchlist Panel */}
+              <div className="mongo-panel">
+                <div className="section-heading">
+                  <h3>Saved Watchlist ({watchlist.length})</h3>
+                </div>
+
+                <div className="mongo-input-row" style={{ marginTop: 10 }}>
+                  <input
+                    type="number"
+                    step="0.01"
+                    className="mongo-input"
+                    placeholder={`Target ₹ for ${selectedStock} (optional)`}
+                    value={targetPriceInput}
+                    onChange={(e) => setTargetPriceInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={`watchlist-save-btn ${isCurrentWatchlisted ? "saved" : ""}`}
+                    onClick={handleToggleWatchlist}
+                    disabled={mongoBusy || !nodeStatus?.mongodb?.connected}
+                  >
+                    {isCurrentWatchlisted ? (
+                      <BookmarkCheck size={15} />
+                    ) : (
+                      <Bookmark size={15} />
+                    )}
+                    <span>{isCurrentWatchlisted ? "Remove" : "Add Stock"}</span>
+                  </button>
+                </div>
+
+                <div className="mongo-list">
+                  {watchlist.length === 0 ? (
+                    <p style={{ fontSize: "13px", color: "#94a3b8" }}>
+                      No companies saved in MongoDB yet. Select a stock and click
+                      Add Stock.
+                    </p>
+                  ) : (
+                    watchlist.map((item) => (
+                      <div className="mongo-item-card" key={item._id || item.symbol}>
+                        <div
+                          style={{ cursor: "pointer", flex: 1 }}
+                          onClick={() => setSelectedStock(item.symbol)}
+                        >
+                          <strong style={{ color: "#38bdf8", fontSize: "14px" }}>
+                            {item.symbol}
+                          </strong>
+                          <span
+                            style={{
+                              display: "block",
+                              fontSize: "12.5px",
+                              color: "#cbd5e1",
+                            }}
+                          >
+                            {item.name}
+                          </span>
+                          {item.targetPrice != null && (
+                            <span
+                              style={{
+                                display: "block",
+                                fontSize: "11.5px",
+                                color: "#4ade80",
+                                marginTop: 3,
+                              }}
+                            >
+                              Target: {formatPrice(item.targetPrice)}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="mongo-delete-btn"
+                          onClick={async () => {
+                            await removeWatchlistItem(item.symbol);
+                            const wlRes = await fetchWatchlist();
+                            setWatchlist(wlRes.items || []);
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Research Notes Panel */}
+              <div className="mongo-panel">
+                <h3>Research Notes ({researchNotes.length})</h3>
+                <form className="mongo-form" onSubmit={handleSaveNote}>
+                  <div className="mongo-input-row">
+                    <input
+                      type="text"
+                      className="mongo-input"
+                      placeholder={`Note title for ${selectedStock}...`}
+                      value={noteTitle}
+                      onChange={(e) => setNoteTitle(e.target.value)}
+                      required
+                    />
+                    <select
+                      className="styled-select"
+                      value={noteSentiment}
+                      onChange={(e) => setNoteSentiment(e.target.value)}
+                    >
+                      <option value="Bullish">Bullish</option>
+                      <option value="Neutral">Neutral</option>
+                      <option value="Bearish">Bearish</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={3}
+                    className="mongo-textarea"
+                    placeholder="Record technical, candlestick, or LSTM/GARCH observations..."
+                    value={noteSummary}
+                    onChange={(e) => setNoteSummary(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="submit"
+                    className="sync-btn"
+                    disabled={mongoBusy || !nodeStatus?.mongodb?.connected}
+                  >
+                    Save Note to MongoDB
+                  </button>
+                </form>
+
+                <div className="mongo-list">
+                  {researchNotes.length === 0 ? (
+                    <p style={{ fontSize: "13px", color: "#94a3b8" }}>
+                      No research notes saved yet.
+                    </p>
+                  ) : (
+                    researchNotes.map((note) => (
+                      <div className="mongo-item-card" key={note._id}>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <strong style={{ color: "#f8fafc", fontSize: "13.5px" }}>
+                              {note.title}
+                            </strong>
+                            <span
+                              className={`signal-pill ${(note.sentiment || "neutral").toLowerCase()}`}
+                            >
+                              {note.sentiment}
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              display: "block",
+                              fontSize: "11.5px",
+                              color: "#38bdf8",
+                              marginTop: 2,
+                            }}
+                          >
+                            {note.symbol}
+                            {note.priceAtNote != null
+                              ? ` · Captured at ${formatPrice(note.priceAtNote)}`
+                              : ""}
+                          </span>
+                          <p style={{ margin: "6px 0 0", fontSize: "12.5px" }}>
+                            {note.summary}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="mongo-delete-btn"
+                          title="Delete note"
+                          onClick={() => handleDeleteNote(note._id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         <footer>
           StockVision · AI-Powered Financial Analytics &amp; Automated Market Sync

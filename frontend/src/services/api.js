@@ -13,11 +13,30 @@ const detectApiBaseUrl = () => {
   return "http://127.0.0.1:8000";
 };
 
+const detectNodeApiBaseUrl = () => {
+  if (import.meta.env.VITE_NODE_API_URL) {
+    return import.meta.env.VITE_NODE_API_URL.trim().replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return "http://127.0.0.1:5001";
+    }
+  }
+  return "";
+};
+
 export const API_BASE_URL = detectApiBaseUrl();
+export const NODE_API_BASE_URL = detectNodeApiBaseUrl();
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 65000,
+});
+
+const nodeClient = axios.create({
+  baseURL: NODE_API_BASE_URL || API_BASE_URL,
+  timeout: 15000,
 });
 
 export const fetchAvailableStocks = async () => {
@@ -84,6 +103,50 @@ export const fetchBacktestResult = async (symbol) => {
     params: { symbol },
     timeout: 60000,
   });
+  return data;
+};
+
+// ---------------------------
+// NODE.JS + MONGODB ENDPOINTS
+// ---------------------------
+
+export const fetchNodeHealth = async () => {
+  if (!NODE_API_BASE_URL) return null;
+  const { data } = await nodeClient.get("/api/health");
+  return data;
+};
+
+export const fetchWatchlist = async () => {
+  if (!NODE_API_BASE_URL) return { items: [] };
+  const { data } = await nodeClient.get("/api/watchlist");
+  return data;
+};
+
+export const saveWatchlistItem = async (payload) => {
+  const { data } = await nodeClient.post("/api/watchlist", payload);
+  return data;
+};
+
+export const removeWatchlistItem = async (symbol) => {
+  const { data } = await nodeClient.delete(`/api/watchlist/${encodeURIComponent(symbol)}`);
+  return data;
+};
+
+export const fetchResearchNotes = async (symbol = "") => {
+  if (!NODE_API_BASE_URL) return { notes: [] };
+  const { data } = await nodeClient.get("/api/notes", {
+    params: symbol ? { symbol } : {},
+  });
+  return data;
+};
+
+export const createResearchNote = async (payload) => {
+  const { data } = await nodeClient.post("/api/notes", payload);
+  return data;
+};
+
+export const deleteResearchNote = async (id) => {
+  const { data } = await nodeClient.delete(`/api/notes/${encodeURIComponent(id)}`);
   return data;
 };
 
